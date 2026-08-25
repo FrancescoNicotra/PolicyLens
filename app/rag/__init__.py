@@ -1,4 +1,5 @@
-from app.rag.rag_service import RagAnswer, RagService, RagSource
+from app.models.rag import RagAnswer, RagSource
+from app.rag.rag_service import RagService
 from app.rag.retriever import RetrievalResult, Retriever
 
 __all__ = [

@@ -80,7 +80,59 @@ class Database:
                         ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS analysis_runs (
+                    id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    llm_model TEXT NOT NULL,
+                    analysis_version TEXT NOT NULL,
+                    prompt_version TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'running'
+                        CHECK(status IN ('running', 'complete')),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+                    FOREIGN KEY (document_id)
+                        REFERENCES documents(id)
+                        ON DELETE CASCADE,
+
+                    UNIQUE(
+                        document_id,
+                        llm_model,
+                        analysis_version,
+                        prompt_version
+                    )
+                );
+
+                CREATE TABLE IF NOT EXISTS chunk_analyses (
+                    run_id TEXT NOT NULL,
+                    document_id TEXT NOT NULL,
+                    chunk_id TEXT NOT NULL,
+                    llm_model TEXT NOT NULL,
+                    analysis_version TEXT NOT NULL,
+                    prompt_version TEXT NOT NULL,
+                    analysis_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+                    PRIMARY KEY (run_id, chunk_id),
+
+                    FOREIGN KEY (run_id)
+                        REFERENCES analysis_runs(id)
+                        ON DELETE CASCADE,
+
+                    FOREIGN KEY (document_id)
+                        REFERENCES documents(id)
+                        ON DELETE CASCADE,
+
+                    FOREIGN KEY (chunk_id)
+                        REFERENCES chunks(id)
+                        ON DELETE CASCADE
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_chunks_document
                     ON chunks(document_id);
+
+                CREATE INDEX IF NOT EXISTS idx_chunk_analyses_document
+                    ON chunk_analyses(document_id);
                 """
             )

@@ -1,5 +1,7 @@
 from app.models.chunk import Chunk
-from app.rag.rag_service import RAG_SYSTEM_PROMPT, RagService
+from app.rag.context_builder import InvalidCitationError
+from app.rag.prompts import RAG_SYSTEM_PROMPT
+from app.rag.rag_service import RagService
 from app.rag.retriever import RetrievalResult
 
 
@@ -18,12 +20,13 @@ class FakeRetriever:
 
 
 class FakeLLM:
-    def __init__(self) -> None:
+    def __init__(self, answer: str = "Supported answer [SOURCE 1].") -> None:
+        self.answer = answer
         self.calls: list[tuple[str, str]] = []
 
     def generate(self, system_prompt: str, user_prompt: str) -> str:
         self.calls.append((system_prompt, user_prompt))
-        return "Supported answer [SOURCE 1]."
+        return self.answer
 
 
 def _result() -> RetrievalResult:
@@ -73,3 +76,17 @@ def test_ask_rejects_empty_questions():
         assert "empty" in str(error)
     else:
         raise AssertionError("Expected an empty question to be rejected")
+
+
+def test_ask_rejects_citations_to_sources_not_in_context():
+    service = RagService(
+        retriever=FakeRetriever([_result()]),
+        llm=FakeLLM("Unsupported citation [SOURCE 9]."),
+    )
+
+    try:
+        service.ask("What is proposed?")
+    except InvalidCitationError as error:
+        assert "[SOURCE 9]" in str(error)
+    else:
+        raise AssertionError("Expected an invalid citation to be rejected")

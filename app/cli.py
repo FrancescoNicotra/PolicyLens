@@ -3,14 +3,31 @@ from pathlib import Path
 
 import typer
 
+from app.analysis.program_analyzer import (
+    ProgramAnalysisResult,
+    ProgramAnalyzer,
+)
+from app.analysis.proposal_extractor import ProposalExtractor
 from app.config import Settings
 from app.embeddings.ollama_embeddings import OllamaEmbeddings
 from app.ingestion.chunker import CHUNKER_VERSION, chunk_document
 from app.ingestion.pdf_reader import read_pdf
 from app.llm.ollama_client import OllamaLLM
-from app.rag.rag_service import RagAnswer, RagService
+from app.models.rag import RagAnswer
+from app.rag.chat_session import ChatSession, format_rag_answer
+from app.rag.rag_service import RagService
 from app.rag.retriever import RetrievalResult, Retriever
 from app.storage.database import Database
+from app.storage.analysis_store import AnalysisStore
+from app.storage.document_catalog import (
+    DocumentCatalog,
+    DocumentResolutionError,
+    IndexedDocument,
+)
+from app.utils.document_selector import (
+    DocumentSelectionCancelled,
+    select_document,
+)
 from app.storage.vector_store import VectorStore
 from app.utils.files import calculate_file_hash
 
@@ -128,16 +145,51 @@ def ask_document(
     settings: Settings,
     top_k: int = 6,
 ) -> RagAnswer:
+    return build_rag_service(document_id, settings).ask(
+        question=question,
+        top_k=top_k,
+    )
+
+
+def build_rag_service(
+    document_id: str,
+    settings: Settings,
+) -> RagService:
     retriever = load_retriever(document_id, settings)
     llm = OllamaLLM(
         model=settings.llm_model,
         host=settings.ollama_host,
         context_size=settings.llm_context_size,
+        keep_alive=0,
     )
-    return RagService(retriever=retriever, llm=llm).ask(
-        question=question,
-        top_k=top_k,
+    return RagService(retriever=retriever, llm=llm)
+
+
+def resolve_document(
+    reference: str | None,
+    settings: Settings,
+) -> IndexedDocument:
+    return DocumentCatalog(Database(settings.database_path)).resolve(reference)
+
+
+def analyze_document(
+    document_id: str,
+    settings: Settings,
+) -> ProgramAnalysisResult:
+    database = Database(settings.database_path)
+    llm = OllamaLLM(
+        model=settings.llm_model,
+        host=settings.ollama_host,
+        context_size=settings.llm_context_size,
+        keep_alive=settings.analysis_llm_keep_alive,
     )
+    analyzer = ProgramAnalyzer(
+        vector_store=VectorStore(database),
+        analysis_store=AnalysisStore(database),
+        proposal_extractor=ProposalExtractor(llm),
+        llm_model=settings.llm_model,
+    )
+    return analyzer.analyze(document_id)
 
 
 @app.command("index")
@@ -153,15 +205,17 @@ def index_command(path: Path) -> None:
 
 @app.command("search")
 def search_command(
-    document_id: str,
+    document: str,
     query: str,
     top_k: int = typer.Option(5, min=1),
 ) -> None:
     """Show the document passages most relevant to a query."""
+    settings = Settings.from_env()
+    resolved = _resolve_for_command(document, settings)
     results = search_document(
-        document_id=document_id,
+        document_id=resolved.id,
         query=query,
-        settings=Settings.from_env(),
+        settings=settings,
         top_k=top_k,
     )
 
@@ -183,33 +237,98 @@ def search_command(
 
 @app.command("ask")
 def ask_command(
-    document_id: str,
+    document: str,
     question: str,
     top_k: int = typer.Option(6, min=1),
 ) -> None:
     """Answer a question using only sources from an indexed document."""
 
+    settings = Settings.from_env()
+    resolved = _resolve_for_command(document, settings)
     result = ask_document(
-        document_id=document_id,
+        document_id=resolved.id,
         question=question,
-        settings=Settings.from_env(),
+        settings=settings,
         top_k=top_k,
     )
 
-    typer.echo(result.answer)
-    typer.echo("\nSources:")
+    typer.echo(format_rag_answer(result))
 
-    for source in result.sources:
-        pages = (
-            str(source.page_start)
-            if source.page_start == source.page_end
-            else f"{source.page_start}-{source.page_end}"
-        )
-        section = source.section or "Section not specified"
+
+@app.command("analyze")
+def analyze_command(document: str) -> None:
+    """Extract political statements from every unprocessed chunk."""
+
+    settings = Settings.from_env()
+    resolved = _resolve_for_command(document, settings)
+    result = analyze_document(document_id=resolved.id, settings=settings)
+    proposal_count = sum(
+        len(analysis.proposals) for analysis in result.analyses
+    )
+    typer.echo(
+        f"Analysis complete: {result.run_id}\n"
+        f"Chunks processed now: {result.processed_chunks}\n"
+        f"Chunks resumed: {result.resumed_chunks}\n"
+        f"Political statements: {proposal_count}"
+    )
+
+
+@app.command("documents")
+def documents_command() -> None:
+    """List documents available for search, ask, and chat."""
+
+    settings = Settings.from_env()
+    documents = DocumentCatalog(
+        Database(settings.database_path)
+    ).list_indexed()
+    if not documents:
+        typer.echo("No indexed documents found.")
+        return
+
+    for document in documents:
         typer.echo(
-            f"- [{source.source_id}] pp. {pages} — {section} "
-            f"(score: {source.score:.4f})"
+            f"{document.label}\n"
+            f"  ID: {document.id}\n"
+            f"  File: {document.filename}\n"
+            f"  Pages: {document.page_count}\n"
+            f"  Chunks: {document.chunk_count}"
         )
+
+
+@app.command("chat")
+def chat_command(
+    document: str | None = typer.Argument(None),
+    top_k: int = typer.Option(6, min=1),
+) -> None:
+    """Start an interactive question session for one document."""
+
+    settings = Settings.from_env()
+    catalog = DocumentCatalog(Database(settings.database_path))
+    try:
+        resolved = select_document(catalog, reference=document)
+    except DocumentSelectionCancelled:
+        typer.echo("Sessione annullata.")
+        return
+    except DocumentResolutionError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    session = ChatSession(
+        document_label=resolved.label,
+        rag_service=build_rag_service(resolved.id, settings),
+        top_k=top_k,
+    )
+    session.run()
+
+
+def _resolve_for_command(
+    reference: str | None,
+    settings: Settings,
+) -> IndexedDocument:
+    try:
+        return resolve_document(reference, settings)
+    except DocumentResolutionError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error
 
 
 def main() -> None:

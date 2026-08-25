@@ -13,6 +13,7 @@ class Settings:
     embedding_model: str = "qwen3-embedding:0.6b"
     llm_model: str = "qwen3.5:9b"
     llm_context_size: int = 8192
+    analysis_llm_keep_alive: str = "10m"
     embedding_batch_size: int = 16
     chunk_size: int = 2400
     chunk_overlap: int = 300
@@ -39,6 +40,9 @@ class Settings:
             ),
             llm_model=os.getenv("LLM_MODEL", "qwen3.5:9b"),
             llm_context_size=int(os.getenv("LLM_CONTEXT_SIZE", "8192")),
+            analysis_llm_keep_alive=os.getenv(
+                "ANALYSIS_LLM_KEEP_ALIVE", "10m"
+            ),
             embedding_batch_size=int(
                 os.getenv("EMBEDDING_BATCH_SIZE", "16")
             ),
@@ -56,6 +60,8 @@ class Settings:
             raise ValueError("llm_model cannot be empty")
         if self.llm_context_size <= 0:
             raise ValueError("llm_context_size must be greater than 0")
+        if not self.analysis_llm_keep_alive.strip():
+            raise ValueError("analysis_llm_keep_alive cannot be empty")
         if self.chunk_size <= 0:
             raise ValueError("chunk_size must be greater than 0")
         if self.chunk_overlap < 0:

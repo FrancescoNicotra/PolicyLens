@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 import pytest
+from pydantic import BaseModel
 
 from app.llm.ollama_client import OllamaLLM
 
@@ -23,6 +24,11 @@ class FakeChatClient:
     def chat(self, **kwargs: object) -> FakeResponse:
         self.calls.append(kwargs)
         return FakeResponse(message=FakeMessage(content=self.content))
+
+
+class StructuredAnswer(BaseModel):
+    title: str
+    count: int
 
 
 def test_generate_sends_system_and_user_messages():
@@ -51,3 +57,25 @@ def test_generate_rejects_an_empty_response():
 
     with pytest.raises(RuntimeError, match="empty response"):
         llm.generate("System rules", "User question")
+
+
+def test_generate_structured_uses_schema_and_validates_response():
+    client = FakeChatClient('{"title":"Tax reform","count":2}')
+    llm = OllamaLLM(
+        model="test-model",
+        keep_alive="10m",
+        client=client,
+    )
+
+    result = llm.generate_structured(
+        "System rules",
+        "Extract proposals",
+        StructuredAnswer,
+    )
+
+    assert result == StructuredAnswer(title="Tax reform", count=2)
+    call = client.calls[0]
+    assert call["format"] == StructuredAnswer.model_json_schema()
+    assert call["keep_alive"] == "10m"
+    assert call["think"] is False
+    assert '"title"' in call["messages"][1]["content"]
