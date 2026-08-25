@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+
+.env
+
+.DS_Store
+
+data/documents/*
+data/indexes/*
+data/*.sqlite3
+
+outputs/*
+
+.pytest_cache/
+

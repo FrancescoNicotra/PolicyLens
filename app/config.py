@@ -1,0 +1,54 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    database_path: Path = Path("data/database.sqlite3")
+    documents_path: Path = Path("data/documents")
+    ollama_host: str = "http://localhost:11434"
+    embedding_model: str = "qwen3-embedding:0.6b"
+    embedding_batch_size: int = 16
+    chunk_size: int = 2400
+    chunk_overlap: int = 300
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        load_dotenv()
+
+        settings = cls(
+            database_path=Path(
+                os.getenv("DATABASE_PATH", "data/database.sqlite3")
+            ),
+            documents_path=Path(
+                os.getenv("DOCUMENTS_PATH", "data/documents")
+            ),
+            ollama_host=os.getenv(
+                "OLLAMA_HOST", "http://localhost:11434"
+            ),
+            embedding_model=os.getenv(
+                "EMBEDDING_MODEL", "qwen3-embedding:0.6b"
+            ),
+            embedding_batch_size=int(
+                os.getenv("EMBEDDING_BATCH_SIZE", "16")
+            ),
+            chunk_size=int(os.getenv("CHUNK_SIZE", "2400")),
+            chunk_overlap=int(os.getenv("CHUNK_OVERLAP", "300")),
+        )
+        return settings
+
+    def validate(self) -> None:
+        if self.embedding_batch_size <= 0:
+            raise ValueError("embedding_batch_size must be greater than 0")
+        if self.chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than 0")
+        if self.chunk_overlap < 0:
+            raise ValueError("chunk_overlap cannot be negative")
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
