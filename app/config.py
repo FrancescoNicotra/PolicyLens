@@ -11,6 +11,8 @@ class Settings:
     documents_path: Path = Path("data/documents")
     ollama_host: str = "http://localhost:11434"
     embedding_model: str = "qwen3-embedding:0.6b"
+    llm_model: str = "qwen3.5:9b"
+    llm_context_size: int = 8192
     embedding_batch_size: int = 16
     chunk_size: int = 2400
     chunk_overlap: int = 300
@@ -35,6 +37,8 @@ class Settings:
             embedding_model=os.getenv(
                 "EMBEDDING_MODEL", "qwen3-embedding:0.6b"
             ),
+            llm_model=os.getenv("LLM_MODEL", "qwen3.5:9b"),
+            llm_context_size=int(os.getenv("LLM_CONTEXT_SIZE", "8192")),
             embedding_batch_size=int(
                 os.getenv("EMBEDDING_BATCH_SIZE", "16")
             ),
@@ -46,6 +50,12 @@ class Settings:
     def validate(self) -> None:
         if self.embedding_batch_size <= 0:
             raise ValueError("embedding_batch_size must be greater than 0")
+        if not self.embedding_model.strip():
+            raise ValueError("embedding_model cannot be empty")
+        if not self.llm_model.strip():
+            raise ValueError("llm_model cannot be empty")
+        if self.llm_context_size <= 0:
+            raise ValueError("llm_context_size must be greater than 0")
         if self.chunk_size <= 0:
             raise ValueError("chunk_size must be greater than 0")
         if self.chunk_overlap < 0:

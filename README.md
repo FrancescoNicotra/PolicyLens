@@ -83,6 +83,21 @@ Index a document:
 python -m app.cli index data/documents/document.pdf
 ```
 
+Inspect the most relevant passages before involving the LLM:
+
+```bash
+python -m app.cli search DOCUMENT_ID "What does it propose on taxation?"
+```
+
+Ask a sourced question using the complete RAG pipeline:
+
+```bash
+python -m app.cli ask DOCUMENT_ID "What does it propose on taxation?"
+```
+
+The answer is generated exclusively from the retrieved passages and includes
+source identifiers mapped to the original page ranges and sections.
+
 The defaults can be overridden with environment variables:
 
 ```text
@@ -90,6 +105,8 @@ DATABASE_PATH
 DOCUMENTS_PATH
 OLLAMA_HOST
 EMBEDDING_MODEL
+LLM_MODEL
+LLM_CONTEXT_SIZE
 EMBEDDING_BATCH_SIZE
 CHUNK_SIZE
 CHUNK_OVERLAP

@@ -7,12 +7,12 @@ from app.config import Settings
 from app.embeddings.ollama_embeddings import OllamaEmbeddings
 from app.ingestion.chunker import CHUNKER_VERSION, chunk_document
 from app.ingestion.pdf_reader import read_pdf
+from app.llm.ollama_client import OllamaLLM
+from app.rag.rag_service import RagAnswer, RagService
+from app.rag.retriever import RetrievalResult, Retriever
 from app.storage.database import Database
 from app.storage.vector_store import VectorStore
 from app.utils.files import calculate_file_hash
-from app.rag.retriever import RetrievalResult, Retriever
-
-
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -85,16 +85,12 @@ def index_document(
         created=True,
     )
 
-def search_document(
-    document_id: str,
-    query: str,
-    settings: Settings,
-    top_k: int = 5,
-) -> list[RetrievalResult]:
-    vector_store = VectorStore(
-        Database(settings.database_path)
-    )
 
+def load_retriever(
+    document_id: str,
+    settings: Settings,
+) -> Retriever:
+    vector_store = VectorStore(Database(settings.database_path))
     index = vector_store.load_document_index(document_id)
 
     if index.model != settings.embedding_model:
@@ -110,14 +106,36 @@ def search_document(
         batch_size=settings.embedding_batch_size,
     )
 
-    retriever = Retriever(
+    return Retriever(
         embedding_service=embedding_service,
         chunks=index.chunks,
         embeddings=index.embeddings,
     )
 
-    return retriever.search(
-        query=query,
+
+def search_document(
+    document_id: str,
+    query: str,
+    settings: Settings,
+    top_k: int = 5,
+) -> list[RetrievalResult]:
+    return load_retriever(document_id, settings).search(query, top_k=top_k)
+
+
+def ask_document(
+    document_id: str,
+    question: str,
+    settings: Settings,
+    top_k: int = 6,
+) -> RagAnswer:
+    retriever = load_retriever(document_id, settings)
+    llm = OllamaLLM(
+        model=settings.llm_model,
+        host=settings.ollama_host,
+        context_size=settings.llm_context_size,
+    )
+    return RagService(retriever=retriever, llm=llm).ask(
+        question=question,
         top_k=top_k,
     )
 
@@ -139,7 +157,7 @@ def search_command(
     query: str,
     top_k: int = typer.Option(5, min=1),
 ) -> None:
-    """Search on the pdf based on a query"""
+    """Show the document passages most relevant to a query."""
     results = search_document(
         document_id=document_id,
         query=query,
@@ -161,6 +179,38 @@ def search_command(
             f"\n   Section: {chunk.section or '-'}"
             f"\n\n{chunk.text}\n"
         )
+
+
+@app.command("ask")
+def ask_command(
+    document_id: str,
+    question: str,
+    top_k: int = typer.Option(6, min=1),
+) -> None:
+    """Answer a question using only sources from an indexed document."""
+
+    result = ask_document(
+        document_id=document_id,
+        question=question,
+        settings=Settings.from_env(),
+        top_k=top_k,
+    )
+
+    typer.echo(result.answer)
+    typer.echo("\nSources:")
+
+    for source in result.sources:
+        pages = (
+            str(source.page_start)
+            if source.page_start == source.page_end
+            else f"{source.page_start}-{source.page_end}"
+        )
+        section = source.section or "Section not specified"
+        typer.echo(
+            f"- [{source.source_id}] pp. {pages} — {section} "
+            f"(score: {source.score:.4f})"
+        )
+
 
 def main() -> None:
     app()

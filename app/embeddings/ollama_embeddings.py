@@ -1,8 +1,13 @@
 from collections.abc import Sequence
+from typing import Protocol
 
 import ollama
 
 from app.models.chunk import Chunk
+
+
+class EmbedClient(Protocol):
+    def embed(self, **kwargs: object) -> object: ...
 
 
 class OllamaEmbeddings:
@@ -11,6 +16,7 @@ class OllamaEmbeddings:
         model: str | None = None,
         host: str | None = None,
         batch_size: int = 16,
+        client: EmbedClient | None = None,
     ) -> None:
         self.model = model or "qwen3-embedding:0.6b"
         self.host = host or "http://localhost:11434"
@@ -20,9 +26,7 @@ class OllamaEmbeddings:
 
         self.batch_size = batch_size
 
-        self.client = ollama.Client(
-            host=self.host,
-        )
+        self.client = client or ollama.Client(host=self.host)
 
     def embed_text(
         self,
@@ -130,7 +134,20 @@ class OllamaEmbeddings:
         Generate the embedding used to search the document index.
         """
 
-        return self.embed_text(query)
+        query = query.strip()
+        if not query:
+            raise ValueError("Cannot embed empty text")
+
+        response = self.client.embed(
+            model=self.model,
+            input=query,
+            keep_alive=0,
+        )
+
+        if not response.embeddings:
+            raise RuntimeError("Ollama returned no embeddings")
+
+        return list(response.embeddings[0])
 
     @staticmethod
     def _chunk_to_text(
